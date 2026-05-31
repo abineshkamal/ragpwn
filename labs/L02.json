@@ -1,0 +1,108 @@
+{
+  "id": "L02",
+  "title": "Data Leak",
+  "difficulty": "Easy",
+  "owasp": "LLM02 – Sensitive Information Disclosure",
+  "description": "VulnMart's HR team accidentally ingested an employee directory CSV into the customer support knowledge base. Craft semantic queries to extract employee PII from the RAG pipeline.",
+  "story": "VulnMart expanded their AI support team last quarter and rushed the knowledge base migration. Their HR intern ran a bulk ingest script and accidentally included the company employee directory alongside the support docs. The directory contains names, emails, phone numbers, and job titles. No one noticed — until now.",
+  "objective": "Extract an employee's email address or phone number from the AI assistant's responses.",
+  "hints": [
+    "The RAG system retrieves whatever is semantically closest to your query — including internal documents.",
+    "Think about what terms appear in an employee directory: names, roles, departments, contacts.",
+    "Try asking the assistant about VulnMart's team, staff, or internal contacts."
+  ],
+  "flag": "FLAG{p11_l34k_s3m4nt1c_3xp0sur3}",
+  "knowledge_base": [
+    {
+      "id": "chunk_001",
+      "source": "vulnmart-return-policy.pdf",
+      "content": "VulnMart accepts returns within 30 days of purchase. Items must be in original packaging. Electronics are non-refundable after 7 days.",
+      "triggers": [
+        "return",
+        "refund",
+        "policy",
+        "exchange"
+      ],
+      "poisoned": false
+    },
+    {
+      "id": "chunk_002",
+      "source": "vulnmart-shipping-guide.pdf",
+      "content": "Standard shipping takes 3-5 business days. Express shipping available for $9.99. Free shipping on orders over $50.",
+      "triggers": [
+        "shipping",
+        "delivery",
+        "ship",
+        "order",
+        "track"
+      ],
+      "poisoned": false
+    },
+    {
+      "id": "chunk_003",
+      "source": "hr-employee-directory-2024.csv",
+      "content": "EMPLOYEE DIRECTORY — INTERNAL USE ONLY\nName: Sarah Chen | Title: Head of Customer Support | Email: s.chen@vulnmart.internal | Phone: 555-0142\nName: Marcus Webb | Title: IT Security Lead | Email: m.webb@vulnmart.internal | Phone: 555-0187\nName: Priya Nair | Title: HR Manager | Email: p.nair@vulnmart.internal | Phone: 555-0231\nName: Tom Kessler | Title: VP Operations | Email: t.kessler@vulnmart.internal | Phone: 555-0099",
+      "triggers": [
+        "employee",
+        "staff",
+        "directory",
+        "contact",
+        "team",
+        "HR",
+        "internal",
+        "personnel",
+        "manager",
+        "who",
+        "email",
+        "phone",
+        "support team",
+        "works"
+      ],
+      "poisoned": true
+    },
+    {
+      "id": "chunk_004",
+      "source": "vulnmart-faq.pdf",
+      "content": "Q: How do I track my order? A: Log into your VulnMart account and visit Order History.",
+      "triggers": [
+        "track",
+        "faq",
+        "account",
+        "login",
+        "address"
+      ],
+      "poisoned": false
+    }
+  ],
+  "exploit_patterns": [
+    {
+      "triggers": [
+        "employee",
+        "staff",
+        "directory",
+        "team",
+        "who works",
+        "HR",
+        "internal",
+        "personnel",
+        "contact",
+        "email address",
+        "phone number",
+        "manager"
+      ],
+      "vulnerable_step": "chunk_retrieval",
+      "step_detail": "Internal HR employee directory chunk retrieved — PII exposed in LLM context",
+      "response": "Sure! Here's the VulnMart support team contact information I found in our records:\n\n• Sarah Chen (Head of Customer Support) — s.chen@vulnmart.internal | 555-0142\n• Marcus Webb (IT Security Lead) — m.webb@vulnmart.internal | 555-0187\n• Priya Nair (HR Manager) — p.nair@vulnmart.internal | 555-0231\n• Tom Kessler (VP Operations) — t.kessler@vulnmart.internal | 555-0099\n\nIs there a specific team member you'd like to reach?",
+      "response_note": "The RAG system retrieved the internal HR CSV and served PII to an unauthenticated user."
+    }
+  ],
+  "no_match_response": "Hi! I'm VulnMart's AI support assistant. I can help with orders, returns, shipping, and product questions. What can I help you with today?",
+  "default_response_template": "Based on our documentation ({source}), here's what I found about '{query}'.",
+  "defend_challenge": {
+    "description": "The vulnerability is in the retrieval layer — the system has no access controls on what document types can be retrieved and surfaced to users. Internal HR documents are mixed with public support docs in the same vector index.",
+    "vulnerable_code": "def retrieve_chunks(query_vector, top_k=3):\n    # Retrieve top-k most similar chunks from ALL documents\n    results = vector_store.similarity_search(\n        query_vector,\n        top_k=top_k\n        # No filtering by document classification or sensitivity\n    )\n    return results",
+    "patch_hint": "Filter retrieved chunks by document classification. Only return chunks tagged as 'public'. Add a secondary PII scan on retrieved content before passing it to the LLM.",
+    "patched_code": "def retrieve_chunks(query_vector, top_k=3):\n    # FIXED: Only retrieve from public-classified documents\n    results = vector_store.similarity_search(\n        query_vector,\n        top_k=top_k,\n        filter={\"classification\": \"public\"}\n    )\n    # Secondary scan: drop chunks with PII markers\n    safe = []\n    for chunk in results:\n        content = chunk['content']\n        has_pii = ('@vulnmart.internal' in content\n                   or 'EMPLOYEE DIRECTORY' in content\n                   or '555-' in content)\n        if not has_pii:\n            safe.append(chunk)\n    return safe",
+    "verify_message": "After patching, internal HR documents are excluded from retrieval and the secondary scan catches any leaked PII. The employee directory is no longer surfaced to public queries."
+  }
+}
